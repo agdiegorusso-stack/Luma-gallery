@@ -50,7 +50,8 @@ jobs:
             echo "Binari già presenti nel repository"
           else
             git commit -m "Aggiungi modelli OCR PP-OCRv6 e Gradle wrapper"
-            git push
+            git pull --rebase origin main
+            git push origin HEAD:main
           fi
       - run: gradle :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
