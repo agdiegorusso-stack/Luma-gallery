@@ -2,3 +2,11 @@
 **/build/
 local.properties
 *.jks
+
+# Pesi ONNX: scaricati da tools/fetch_semantic_assets.py (checksum verificati)
+app/src/main/assets/semantic/*.onnx
+app/src/main/assets/semantic/tokenizer.bin
+app/src/main/assets/document_ocr/*.onnx
+# Il jar del wrapper non è nel repository: usa Gradle 8.11.1 o rigeneralo
+# con `gradle wrapper --gradle-version 8.11.1`
+gradle/wrapper/gradle-wrapper.jar

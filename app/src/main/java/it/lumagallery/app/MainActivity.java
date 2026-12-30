@@ -3,6 +3,7 @@ package it.lumagallery.app;
 import android.Manifest;
 import android.app.*;
 import android.content.*;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.database.ContentObserver;
@@ -242,6 +243,12 @@ public final class MainActivity extends Activity {
     }
 
     private void clear() {
+        if (tracing) restoreTracingWindow();
+        tracing = false;
+        tracingExitTaps = 0;
+        tracingButton = null;
+        viewerImage = null;
+        viewerBottomBar = null;
         stopVideo();
         screen.removeAllViews();
         grid = null;
@@ -933,7 +940,9 @@ public final class MainActivity extends Activity {
                 if (distance <= 9 && (referenceRatio == 0 || ratio == 0 || Math.abs(Math.log(ratio / referenceRatio)) < .26))
                     matches.add(new Match(media, distance));
             }
-            matches.sort(Comparator.comparingInt(Match::distance));
+            // Lambda invece di Match::distance: con il record locale il
+            // method reference non compila (inferenza di tipo).
+            matches.sort(Comparator.comparingInt(match -> match.distance()));
             List<GalleryStore.Media> results = new ArrayList<>();
             for (Match match : matches) results.add(match.media());
             return results;
@@ -1222,6 +1231,11 @@ public final class MainActivity extends Activity {
     private int lastGridPosition;
     private boolean editorOpen;
     private int viewerVersion;
+    private boolean tracing;
+    private int tracingExitTaps;
+    private TextView tracingButton;
+    private ZoomImage viewerImage;
+    private View viewerBottomBar;
 
     private void open(List<GalleryStore.Media> source, int position) {
         dismissKeyboard();
@@ -1245,6 +1259,11 @@ public final class MainActivity extends Activity {
         int ticket = ++viewerVersion;
         GalleryStore.Media media = viewed.get(viewPosition);
         header(media.name(), (viewPosition + 1) + " di " + viewed.size(), this::closeViewer);
+        if (!trash && !media.video()) {
+            tracingButton = button("✎ Ricalco", false, this::onTracingButton);
+            tracingButton.setContentDescription("Modalità ricalco: luminosità massima e disegno bloccato");
+            add(top, tracingButton);
+        }
         if (!trash) add(top, button("⋯", false, () -> actions(List.of(media))));
         if (media.video() && !trash) {
             FrameLayout frame = new FrameLayout(this);
@@ -1269,6 +1288,7 @@ public final class MainActivity extends Activity {
             screen.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         } else {
             ZoomImage image = new ZoomImage(this, this::previous, this::next);
+            viewerImage = image;
             image.setContentDescription(media.name());
             screen.addView(image, new LinearLayout.LayoutParams(-1, 0, 1));
             Bitmap cached = thumbCache.get(media.key() + "@" + media.revision() + ":" + thumbSize);
@@ -1295,15 +1315,84 @@ public final class MainActivity extends Activity {
             }
             add(bar, button("Condividi", false, () -> share(List.of(media))));
         }
-        screen.addView(horizontal(bar));
+        viewerBottomBar = horizontal(bar);
+        screen.addView(viewerBottomBar);
+    }
+
+    // ------------------------------------------------------------------
+    // Modalità ricalco: un tocco sul pulsante porta la luminosità al
+    // massimo e blocca il disegno; per uscire servono 3 tocchi sullo
+    // stesso pulsante.
+    // ------------------------------------------------------------------
+
+    private void onTracingButton() {
+        if (!tracing) {
+            enterTracing();
+            return;
+        }
+        tracingExitTaps++;
+        if (tracingExitTaps >= 3) {
+            exitTracing();
+            return;
+        }
+        tracingButton.setText("✎ " + tracingExitTaps + "/3");
+        int remaining = 3 - tracingExitTaps;
+        toast("Ancora " + remaining + (remaining == 1 ? " tocco" : " tocchi")
+                + " sul pulsante per uscire dal ricalco");
+    }
+
+    private void enterTracing() {
+        if (viewerImage == null || tracingButton == null) return;
+        tracing = true;
+        tracingExitTaps = 0;
+        viewerImage.setLocked(true);
+
+        // Luminosità al massimo solo in questa finestra (nessun permesso
+        // speciale, la luminosità di sistema non cambia) e schermo acceso.
+        WindowManager.LayoutParams attributes = getWindow().getAttributes();
+        attributes.screenBrightness = 1.0f;
+        getWindow().setAttributes(attributes);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LOCKED);
+
+        // Resta visibile solo il pulsante Ricalco: è l'unica via d'uscita.
+        // INVISIBLE (non GONE) così pulsante e disegno non si spostano.
+        for (int i = 0; i < top.getChildCount(); i++) {
+            View child = top.getChildAt(i);
+            if (child != tracingButton) child.setVisibility(View.INVISIBLE);
+        }
+        if (viewerBottomBar != null) viewerBottomBar.setVisibility(View.INVISIBLE);
+        tracingButton.setText("✎ 0/3");
+        toast("Ricalco attivo: luminosità massima, disegno bloccato. "
+                + "Tocca il pulsante 3 volte per uscire");
+    }
+
+    private void exitTracing() {
+        tracing = false;
+        tracingExitTaps = 0;
+        restoreTracingWindow();
+        if (viewerImage != null) viewerImage.setLocked(false);
+        for (int i = 0; i < top.getChildCount(); i++)
+            top.getChildAt(i).setVisibility(View.VISIBLE);
+        if (viewerBottomBar != null) viewerBottomBar.setVisibility(View.VISIBLE);
+        if (tracingButton != null) tracingButton.setText("✎ Ricalco");
+        toast("Modalità ricalco disattivata");
+    }
+
+    private void restoreTracingWindow() {
+        WindowManager.LayoutParams attributes = getWindow().getAttributes();
+        attributes.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+        getWindow().setAttributes(attributes);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
     }
 
     private void previous() {
-        if (viewPosition > 0) { viewPosition--; renderViewer(); }
+        if (!tracing && viewPosition > 0) { viewPosition--; renderViewer(); }
     }
 
     private void next() {
-        if (viewPosition < viewed.size() - 1) { viewPosition++; renderViewer(); }
+        if (!tracing && viewPosition < viewed.size() - 1) { viewPosition++; renderViewer(); }
     }
 
     private void stopVideo() {
@@ -1314,7 +1403,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (editorOpen) renderViewer();
+        if (tracing) toast("Disegno bloccato: tocca il pulsante Ricalco 3 volte per uscire");
+        else if (editorOpen) renderViewer();
         else if (!overview) closeViewer();
         else if (!selected.isEmpty()) {
             selected.clear();

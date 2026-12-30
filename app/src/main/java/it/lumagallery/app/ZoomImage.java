@@ -16,6 +16,7 @@ final class ZoomImage extends ImageView {
     private final GestureDetector gestures;
     private float zoom = 1f;
     private boolean pinched;
+    private boolean locked;
 
     ZoomImage(Context context, Runnable previous, Runnable next) {
         super(context);
@@ -99,7 +100,17 @@ final class ZoomImage extends ImageView {
         return Math.max(0, viewport - end);
     }
 
+    /**
+     * Modalità ricalco: il disegno resta fermo così com'è (stesso zoom e
+     * stessa posizione, così si può ricalcare anche un dettaglio ingrandito)
+     * e nessun tocco ha effetto.
+     */
+    void setLocked(boolean locked) {
+        this.locked = locked;
+    }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
+        if (locked) return true;
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) pinched = false;
         pinch.onTouchEvent(event);
         gestures.onTouchEvent(event);

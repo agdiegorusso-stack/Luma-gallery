@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Prepare the pinned SigLIP 2 inference assets for the Android build."""
+"""Prepare the pinned SigLIP 2 and PP-OCRv6 inference assets for the Android build.
+
+The ONNX weights are not stored in the Git repository; this script
+downloads the exact pinned revisions and verifies their SHA-256.
+"""
 import hashlib
 import json
 from pathlib import Path
@@ -20,20 +24,40 @@ def checked(path, checksum):
         return hashlib.file_digest(data, "sha256").hexdigest() == checksum
 
 
-def acquire(remote, target):
-    checksum = FILES[remote]
+# PP-OCRv6 Small: revisioni e checksum da
+# app/src/main/assets/document_ocr/NOTICE.txt
+OCR_FILES = {
+    "det_inference.onnx": (
+        "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx"
+        "/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx",
+        "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+    ),
+    "rec_inference.onnx": (
+        "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx"
+        "/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx",
+        "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+    ),
+}
+
+
+def acquire_url(url, checksum, target):
     if checked(target, checksum):
         return
+    target.parent.mkdir(parents=True, exist_ok=True)
     temp = target.with_suffix(target.suffix + ".part")
     try:
-        with urllib.request.urlopen(RESOURCE + remote + "?download=true", timeout=60) as source, temp.open("wb") as output:
+        with urllib.request.urlopen(url + "?download=true", timeout=120) as source, temp.open("wb") as output:
             while chunk := source.read(1024 * 1024):
                 output.write(chunk)
         if not checked(temp, checksum):
-            raise ValueError(f"Checksum mismatch: {remote}")
+            raise ValueError(f"Checksum mismatch: {url}")
         temp.replace(target)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def acquire(remote, target):
+    acquire_url(RESOURCE + remote, FILES[remote], target)
 
 
 def build_tokenizer(source, output):
@@ -66,6 +90,9 @@ def main():
         tokenizer = Path(folder) / "tokenizer.json"
         acquire("tokenizer.json", tokenizer)
         build_tokenizer(tokenizer, assets / "tokenizer.bin")
+    ocr_assets = root / "app/src/main/assets/document_ocr"
+    for name, (url, checksum) in OCR_FILES.items():
+        acquire_url(url, checksum, ocr_assets / name)
 
 
 if __name__ == "__main__":
